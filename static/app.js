@@ -36,14 +36,39 @@
   const state = { user: null, chats: [], chatId: null, messages: [], sources: [], busy: false, abort: null, settings: null };
 
   // ── API ────────────────────────────────────────────────────────────────
+  // On a shared host Lumen can be locked with a password; the key it gives back rides on every request.
+  function accessHeaders() {
+    let key = ''; try { key = localStorage.getItem('lumen-key') || ''; } catch {}
+    return key ? { 'X-Lumen-Key': key } : {};
+  }
+  function locked() {
+    try { localStorage.removeItem('lumen-key'); } catch {}
+    const d = $('#unlock-modal');
+    if (!d.open) { $('#unlock-error').hidden = true; d.showModal(); $('#unlock-password').focus(); }
+    return new Error('Enter the access password to continue.');
+  }
+  $('#unlock-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#unlock-btn'), err = $('#unlock-error'); btn.disabled = true; err.hidden = true;
+    try {
+      const { key } = await api('/api/unlock', { method: 'POST', body: { password: $('#unlock-password').value } });
+      try { localStorage.setItem('lumen-key', key); } catch {}
+      $('#unlock-password').value = ''; $('#unlock-modal').close();
+      await enterApp();
+    } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+    finally { btn.disabled = false; }
+  });
+  $('#unlock-modal').addEventListener('cancel', (e) => e.preventDefault());
+
   async function api(path, opts = {}) {
-    const init = { method: opts.method || 'GET', headers: {}, credentials: 'same-origin' };
+    const init = { method: opts.method || 'GET', headers: accessHeaders(), credentials: 'same-origin' };
     if (opts.body instanceof FormData) init.body = opts.body;
     else if (opts.body !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(opts.body); }
     let res;
     try { res = await fetch(path, init); }
     catch { throw new Error("Lumen's server isn't responding. Is it still running?"); }
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && data.detail === 'locked') throw locked();
     if (!res.ok) {
       const d = data.detail;
       throw new Error(typeof d === 'string' ? d : Array.isArray(d) ? 'Please check the form and try again.' : `Request failed (${res.status}).`);
@@ -373,10 +398,10 @@
         state.chatId = chat.id;
       }
       const res = await fetch(`/api/chats/${state.chatId}/messages`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...accessHeaders() }, credentials: 'same-origin',
         body: JSON.stringify({ question }), signal: state.abort.signal,
       });
-      if (!res.ok || !res.body) { const d = await res.json().catch(() => ({})); throw new Error(d.detail || `Request failed (${res.status}).`); }
+      if (!res.ok || !res.body) { const d = await res.json().catch(() => ({})); if (d.detail === 'locked') throw locked(); throw new Error(d.detail || `Request failed (${res.status}).`); }
       const reader = res.body.getReader(), decoder = new TextDecoder();
       let buffer = '', errored = false;
       for (;;) {
@@ -581,7 +606,7 @@
   });
 
   // Close dialogs when the backdrop is clicked.
-  $$('dialog').forEach((d) => d.addEventListener('click', (e) => { if (e.target === d) d.close(); }));
+  $$('dialog:not(#unlock-modal)').forEach((d) => d.addEventListener('click', (e) => { if (e.target === d) d.close(); }));
 
   // ── Go ─────────────────────────────────────────────────────────────────
   enterApp().catch((ex) => toast(ex.message));

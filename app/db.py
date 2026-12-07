@@ -6,8 +6,10 @@ from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT / "data"
-DATA_DIR.mkdir(exist_ok=True)
+DATA_DIR = Path(os.environ.get("LUMEN_DATA_DIR") or ROOT / "data")
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+# The embedding model can live apart from your data (the Docker image bakes it in).
+MODEL_DIR = Path(os.environ.get("LUMEN_MODEL_DIR") or DATA_DIR / "models")
 DB_PATH = DATA_DIR / "lumen.db"
 
 

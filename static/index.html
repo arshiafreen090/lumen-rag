@@ -183,6 +183,17 @@
   </form>
 </dialog>
 
+<dialog class="modal" id="unlock-modal" aria-labelledby="unlock-h">
+  <h3 id="unlock-h">This Lumen is private</h3>
+  <p class="muted">Enter the access password to open it.</p>
+  <form id="unlock-form">
+    <label class="field"><span>Password</span>
+      <input id="unlock-password" type="password" autocomplete="current-password" required></label>
+    <p id="unlock-error" class="form-error" role="alert" hidden></p>
+    <div class="modal-actions"><span class="spacer"></span><button class="btn btn-primary" type="submit" id="unlock-btn">Open Lumen</button></div>
+  </form>
+</dialog>
+
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
 <template id="theme-icon">

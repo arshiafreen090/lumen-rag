@@ -10,7 +10,7 @@ from collections import Counter
 import httpx
 import numpy as np
 
-from .db import DATA_DIR, EMBED_MODEL, TOP_K, db, llm_config, llm_configs
+from .db import EMBED_MODEL, MODEL_DIR, TOP_K, db, llm_config, llm_configs
 
 # ── Embeddings (local, free) ────────────────────────────────────────────────
 _embedder = None
@@ -24,7 +24,7 @@ def embedder():
             from fastembed import TextEmbedding
 
             # Keep the model inside the project so it is downloaded only once.
-            _embedder = TextEmbedding(model_name=EMBED_MODEL, cache_dir=str(DATA_DIR / "models"))
+            _embedder = TextEmbedding(model_name=EMBED_MODEL, cache_dir=str(MODEL_DIR))
     return _embedder
 
 

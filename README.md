@@ -1,3 +1,14 @@
+---
+title: Lumen
+emoji: ✨
+colorFrom: indigo
+colorTo: yellow
+sdk: docker
+app_port: 7860
+pinned: false
+short_description: Ask questions across your PDFs, web pages and notes
+---
+
 # Lumen — ask your documents
 
 A retrieval-augmented chat app. Add PDFs, Word files, text/Markdown, CSV, web pages or pasted
@@ -34,6 +45,25 @@ it keeps working as model names change. You can also set `LLM_API_KEY`, `LLM_BAS
 both is busy, it answers by quoting the most relevant lines from your sources, with a
 "Retry with AI" button. To test all of this offline: `.venv/bin/python -m tests.fallback`.
 To check the backup key: `.venv/bin/python -m tests.check_backup`.
+
+## Put it online (Hugging Face Spaces, free)
+
+The `Dockerfile` runs Lumen on a free Space, and `.github/workflows/deploy-space.yml` copies
+every push to `main` over to the Space, which then rebuilds itself.
+
+1. On huggingface.co, create a **Space** with the **Docker** SDK (blank template), e.g. `lumen-rag`.
+2. In the Space's **Settings → Variables and secrets**, add these as **secrets**:
+   `LLM_API_KEY` (Gemini key), `LLM_BACKUP_API_KEY` (Groq key, optional) and
+   `APP_PASSWORD` (anyone opening the site must enter it; without it, anyone with the link
+   could read your documents and spend your AI quota).
+3. Create a Hugging Face access token with **write** access (Settings → Access Tokens).
+4. In this GitHub repo's **Settings → Secrets and variables → Actions**, add the secret
+   `HF_TOKEN` (that token) and the variable `HF_SPACE` (e.g. `your-hf-name/lumen-rag`).
+5. Run the **Deploy to Hugging Face Space** workflow from the Actions tab (or push to `main`).
+
+On the free tier the Space sleeps after 48 idle hours, and its disk is wiped when it
+restarts, so documents and chats there are temporary unless you add persistent storage
+(Lumen then keeps them in `/data` automatically).
 
 ## How it works
 

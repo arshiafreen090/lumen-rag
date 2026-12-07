@@ -1,9 +1,13 @@
 """Lumen — chat with your documents. FastAPI app and routes."""
+import asyncio
+import hashlib
+import hmac
 import json
+import os
 import re
 
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -12,6 +16,37 @@ from .db import DEFAULT_BASE_URL, ROOT, backup_llm_config, db, init_db, kv_set, 
 
 app = FastAPI(title="Lumen")
 init_db()
+
+
+# ── Access password (only when APP_PASSWORD is set, e.g. on a public host) ──
+APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
+
+
+def _access_key() -> str:
+    return hmac.new(APP_PASSWORD.encode(), b"lumen-access", hashlib.sha256).hexdigest()
+
+
+@app.middleware("http")
+async def access_gate(request: Request, call_next):
+    path = request.url.path
+    if APP_PASSWORD and path.startswith("/api/") and path != "/api/unlock":
+        if not hmac.compare_digest(request.headers.get("x-lumen-key", ""), _access_key()):
+            return JSONResponse({"detail": "locked"}, status_code=401)
+    return await call_next(request)
+
+
+class UnlockBody(BaseModel):
+    password: str
+
+
+@app.post("/api/unlock")
+async def unlock(body: UnlockBody):
+    if not APP_PASSWORD:
+        return {"key": ""}
+    if not hmac.compare_digest(body.password.encode(), APP_PASSWORD.encode()):
+        await asyncio.sleep(1)  # slow down guessing
+        raise HTTPException(401, "That password isn't right.")
+    return {"key": _access_key()}
 
 COLORS = {"amber", "coral", "rose", "violet", "indigo", "sky", "teal", "moss"}
 MAX_UPLOAD = 40 * 1024 * 1024
