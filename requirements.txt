@@ -1,0 +1,10 @@
+fastapi
+uvicorn[standard]
+python-multipart
+httpx
+pypdf
+python-docx
+trafilatura
+langchain-text-splitters
+numpy
+fastembed

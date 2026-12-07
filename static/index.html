@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lumen — ask your documents</title>
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a2857'/%3E%3Cpath d='M16 4l3 9 9 3-9 3-3 9-3-9-9-3 9-3z' fill='%23dba55f'/%3E%3C/svg%3E">
+<script>
+  // Set the theme before first paint so there is no flash.
+  (function () {
+    var saved = null;
+    try { saved = localStorage.getItem('lumen-theme'); } catch (e) {}
+    var dark = saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="/static/styles.css">
+<link rel="stylesheet" href="/static/theme.css">
+</head>
+<body>
+
+<!-- Backdrop: a valley with light rising between the hills -->
+<div class="scene" aria-hidden="true">
+  <div class="scene-arc"></div>
+  <div class="scene-frame"></div>
+  <div class="scene-glow"></div>
+  <svg class="scene-hills" viewBox="0 0 1440 600" preserveAspectRatio="none" style="stroke:none">
+    <path class="far" d="M0 600V260C200 180 380 120 520 250C600 330 660 420 720 430C780 420 840 330 920 250C1060 120 1240 180 1440 260V600Z"/>
+    <path class="mid" d="M0 600V360C180 300 360 250 500 380C580 450 650 520 720 525C790 520 860 450 940 380C1080 250 1260 300 1440 360V600Z"/>
+    <path class="near" d="M0 600V500C240 440 480 470 720 565C960 470 1200 440 1440 500V600Z"/>
+  </svg>
+  <div class="scene-mist"></div>
+  <div class="sparks"><i class="spark"></i><i class="spark"></i><i class="spark"></i><i class="spark"></i></div>
+</div>
+
+<!-- ───────────── App ───────────── -->
+<div id="app" class="app home intro booting">
+  <aside class="sidebar" id="sidebar" aria-label="Conversations">
+    <div class="sidebar-top">
+      <div class="brand"><span class="brand-mark"></span><span>Lumen</span></div>
+      <button class="icon-btn only-mobile" data-close-drawers aria-label="Close menu"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <button class="btn btn-new" id="new-chat" type="button">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg> New conversation
+    </button>
+    <nav class="chat-list" id="chat-list"></nav>
+    <button class="profile-chip" id="open-profile" type="button" aria-haspopup="dialog">
+      <span class="avatar" id="chip-avatar"></span>
+      <span class="profile-chip-text"><strong id="chip-name"></strong><small id="chip-user"></small></span>
+      <svg viewBox="0 0 24 24" class="chev"><path d="M9 6l6 6-6 6"/></svg>
+    </button>
+  </aside>
+
+  <section class="main">
+    <header class="topbar">
+      <button class="icon-btn only-mobile" id="open-sidebar" aria-label="Open conversations"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      <h2 id="chat-title" class="chat-title">New conversation</h2>
+      <div class="home-caps" aria-hidden="true">
+        <div>Reads<strong>PDF · Web · Text</strong></div>
+        <div>Answers<strong>With citations</strong></div>
+        <div>Storage<strong>On this computer</strong></div>
+      </div>
+      <div class="topbar-actions">
+        <button class="pill" id="model-pill" type="button" title="AI model settings"><span class="dot"></span><span id="model-pill-text">Checking…</span></button>
+        <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch between day and night"></button>
+        <button class="icon-btn" id="toggle-sources" aria-label="Show or hide sources" aria-pressed="true" title="Sources">
+          <svg viewBox="0 0 24 24"><path d="M4 5.5A1.5 1.5 0 015.5 4H11v16H5.5A1.5 1.5 0 014 18.5zM13 4h5.5A1.5 1.5 0 0120 5.5v13a1.5 1.5 0 01-1.5 1.5H13z"/></svg>
+          <span class="badge" id="sources-badge" hidden></span>
+        </button>
+      </div>
+    </header>
+
+    <div class="stage">
+    <div class="thread-wrap" id="thread-wrap">
+      <div class="thread" id="thread"></div>
+    </div>
+
+    <form class="composer" id="composer">
+      <div class="composer-box">
+        <textarea id="question" rows="1" placeholder="Ask anything about your sources…" aria-label="Your question"></textarea>
+        <button class="send" id="send" type="submit" aria-label="Send" disabled>
+          <svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+        </button>
+      </div>
+      <p class="composer-hint" id="composer-hint"></p>
+    </form>
+    </div>
+    <div class="home-tag" aria-hidden="true">Ask your<br>documents<br>anything</div>
+  </section>
+
+  <aside class="sources" id="sources" aria-label="Your sources">
+    <div class="sources-head">
+      <h3>Sources</h3>
+      <button class="icon-btn only-mobile" data-close-drawers aria-label="Close sources"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <label class="dropzone" id="dropzone">
+      <input type="file" id="file-input" multiple hidden
+        accept=".pdf,.docx,.txt,.md,.markdown,.csv,.json,.html,.htm,.rst,.log,.py,.js,.ts,.sql,.yaml,.yml,.xml">
+      <svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>
+      <strong>Drop files here</strong>
+      <span>or click to browse · PDF, Word, text, Markdown, CSV</span>
+    </label>
+    <form class="add-row" id="url-form">
+      <input id="url-input" type="text" inputmode="url" placeholder="Paste a web page link" aria-label="Web page link" spellcheck="false">
+      <button class="btn btn-soft" type="submit">Add</button>
+    </form>
+    <button class="link add-note" id="open-note" type="button">+ Paste text as a note</button>
+    <div class="source-list" id="source-list"></div>
+  </aside>
+  <div class="scrim" id="scrim" data-close-drawers></div>
+</div>
+
+<!-- ───────────── Dialogs ───────────── -->
+<dialog class="modal" id="profile-modal" aria-labelledby="profile-h">
+  <form method="dialog" class="modal-close"><button class="icon-btn" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form>
+  <div class="profile-hero">
+    <span class="avatar avatar-xl" id="profile-avatar"></span>
+    <div><h3 id="profile-h">Your profile</h3><p class="muted" id="profile-since"></p></div>
+  </div>
+  <div class="stats" id="profile-stats"></div>
+  <form id="profile-form">
+    <label class="field"><span>Display name</span><input id="profile-name" type="text" maxlength="40" required></label>
+    <div class="field"><span>Avatar colour</span><div class="swatches" id="swatches" role="radiogroup" aria-label="Avatar colour"></div></div>
+    <div class="field"><span>How should Lumen answer?</span>
+      <div class="segmented" id="style-seg" role="radiogroup" aria-label="Answer style">
+        <button type="button" role="radio" data-style="concise"><strong>Concise</strong><small>Straight to the point</small></button>
+        <button type="button" role="radio" data-style="balanced"><strong>Balanced</strong><small>Answer, then detail</small></button>
+        <button type="button" role="radio" data-style="detailed"><strong>Detailed</strong><small>Thorough walkthroughs</small></button>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <span class="spacer"></span>
+      <button class="btn btn-soft" id="open-settings" type="button">AI settings</button>
+      <button class="btn btn-primary" type="submit">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="modal" id="settings-modal" aria-labelledby="settings-h">
+  <form method="dialog" class="modal-close"><button class="icon-btn" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form>
+  <h3 id="settings-h">AI settings</h3>
+  <p class="muted">Lumen writes answers with a free AI model. Search over your documents always runs on this computer.</p>
+  <form id="settings-form">
+    <div class="field"><span>Provider</span>
+      <div class="segmented" id="provider-seg" role="radiogroup" aria-label="AI provider">
+        <button type="button" role="radio" data-provider="gemini"><strong>Gemini</strong><small>Most capable free tier</small></button>
+        <button type="button" role="radio" data-provider="groq"><strong>Groq</strong><small>Fastest replies</small></button>
+        <button type="button" role="radio" data-provider="openrouter"><strong>OpenRouter</strong><small>Many free models</small></button>
+      </div>
+    </div>
+    <label class="field">
+      <span>API key <a id="key-link" class="link" target="_blank" rel="noopener">Get a free key ↗</a></span>
+      <input id="settings-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key">
+      <small class="muted" id="key-hint"></small>
+    </label>
+    <label class="field"><span>Model</span>
+      <select id="settings-model"><option value="">Automatic — best free model</option></select>
+      <small class="muted" id="model-hint"></small>
+    </label>
+    <label class="field">
+      <span>Backup key <a class="link" href="https://console.groq.com/keys" target="_blank" rel="noopener">Get a free Groq key ↗</a></span>
+      <input id="settings-backup-key" type="password" autocomplete="off" spellcheck="false" placeholder="Optional: a Groq key">
+      <small class="muted" id="backup-hint"></small>
+    </label>
+    <p id="settings-error" class="form-error" role="alert" hidden></p>
+    <div class="modal-actions"><span class="spacer"></span>
+      <button class="btn btn-primary" type="submit" id="settings-save">Save and connect</button></div>
+  </form>
+</dialog>
+
+<dialog class="modal" id="note-modal" aria-labelledby="note-h">
+  <form method="dialog" class="modal-close"><button class="icon-btn" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form>
+  <h3 id="note-h">Paste text as a note</h3>
+  <form id="note-form">
+    <label class="field"><span>Title</span><input id="note-title" type="text" maxlength="120" placeholder="e.g. Meeting notes, 12 March"></label>
+    <label class="field"><span>Text</span><textarea id="note-text" rows="9" required placeholder="Paste or type anything you want to ask about"></textarea></label>
+    <p id="note-error" class="form-error" role="alert" hidden></p>
+    <div class="modal-actions"><span class="spacer"></span><button class="btn btn-primary" type="submit">Add note</button></div>
+  </form>
+</dialog>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<template id="theme-icon">
+  <svg class="sunmoon" viewBox="0 0 24 24" aria-hidden="true">
+    <mask id="moon-mask"><rect width="24" height="24" fill="#fff"/><circle class="moon-bite" cx="26" cy="6" r="7" fill="#000"/></mask>
+    <circle class="core" cx="12" cy="12" r="5" mask="url(#moon-mask)"/>
+    <g class="rays"><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></g>
+  </svg>
+</template>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
