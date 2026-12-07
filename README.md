@@ -51,19 +51,24 @@ To check the backup key: `.venv/bin/python -m tests.check_backup`.
 The `Dockerfile` runs Lumen on a free Space, and `.github/workflows/deploy-space.yml` copies
 every push to `main` over to the Space, which then rebuilds itself.
 
-1. On huggingface.co, create a **Space** with the **Docker** SDK (blank template), e.g. `lumen-rag`.
+1. On huggingface.co, create a **public Space** with the **Docker** SDK (blank template), e.g. `lumen-rag`.
 2. In the Space's **Settings → Variables and secrets**, add these as **secrets**:
-   `LLM_API_KEY` (Gemini key), `LLM_BACKUP_API_KEY` (Groq key, optional) and
-   `APP_PASSWORD` (anyone opening the site must enter it; without it, anyone with the link
-   could read your documents and spend your AI quota).
+   `LLM_API_KEY` (Gemini key) and `LLM_BACKUP_API_KEY` (Groq key, optional).
 3. Create a Hugging Face access token with **write** access (Settings → Access Tokens).
 4. In this GitHub repo's **Settings → Secrets and variables → Actions**, add the secret
    `HF_TOKEN` (that token) and the variable `HF_SPACE` (e.g. `your-hf-name/lumen-rag`).
 5. Run the **Deploy to Hugging Face Space** workflow from the Actions tab (or push to `main`).
 
-On the free tier the Space sleeps after 48 idle hours, and its disk is wiped when it
-restarts, so documents and chats there are temporary unless you add persistent storage
-(Lumen then keeps them in `/data` automatically).
+**Demo mode.** The image sets `LUMEN_DEMO=1`, which makes the site safe to share:
+
+- Every visitor (each browser tab) gets a private workspace: their own sources, chats and
+  profile. Nobody sees anyone else's, and nobody sees yours from your own computer.
+- A workspace is erased about two minutes after its tab closes (a reload keeps it), or after
+  10 quiet minutes (`LUMEN_IDLE_SECONDS`).
+- Visitors use your AI keys but can't see or change them. Each visitor gets 30 questions an
+  hour (`LUMEN_QUESTIONS_PER_HOUR`), up to 8 sources (`LUMEN_MAX_SOURCES`) and 10 MB per file.
+
+Run locally (without `LUMEN_DEMO`), Lumen keeps its single profile and your history as usual.
 
 ## How it works
 

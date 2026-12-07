@@ -1,13 +1,11 @@
 """Lumen — chat with your documents. FastAPI app and routes."""
 import asyncio
-import hashlib
-import hmac
 import json
 import os
 import re
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -18,35 +16,42 @@ app = FastAPI(title="Lumen")
 init_db()
 
 
-# ── Access password (only when APP_PASSWORD is set, e.g. on a public host) ──
-APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
+# ── Demo mode (LUMEN_DEMO=1, for a public showcase) ─────────────────────────
+# Every browser tab gets its own private, temporary workspace: its own sources,
+# chats and profile, invisible to everyone else. A workspace is erased soon after
+# its tab closes (or goes quiet). Visitors use the owner's AI keys but can't see or
+# change them, and a per-visitor limit keeps the free quota from being drained.
+DEMO = os.environ.get("LUMEN_DEMO", "").lower() not in ("", "0", "false", "no")
+IDLE_SECONDS = int(os.environ.get("LUMEN_IDLE_SECONDS") or 600)
+LEAVE_GRACE = 120  # after a tab closes, keep its workspace this long in case it was a reload
+QUESTIONS_PER_HOUR = int(os.environ.get("LUMEN_QUESTIONS_PER_HOUR") or 30)
+DEMO_MAX_SOURCES = int(os.environ.get("LUMEN_MAX_SOURCES") or 8)
+DEMO_MAX_UPLOAD = 10 * 1024 * 1024
+_VISITOR_ID = re.compile(r"[0-9a-f]{32}")
 
 
-def _access_key() -> str:
-    return hmac.new(APP_PASSWORD.encode(), b"lumen-access", hashlib.sha256).hexdigest()
+def _sweep_idle() -> int:
+    """Erase visitor workspaces nobody has touched for a while (sources, chunks, chats cascade)."""
+    with db() as conn:
+        return conn.execute(
+            "DELETE FROM users WHERE username LIKE 'v:%' AND last_seen < ?", (now() - IDLE_SECONDS,)
+        ).rowcount
 
 
-@app.middleware("http")
-async def access_gate(request: Request, call_next):
-    path = request.url.path
-    if APP_PASSWORD and path.startswith("/api/") and path != "/api/unlock":
-        if not hmac.compare_digest(request.headers.get("x-lumen-key", ""), _access_key()):
-            return JSONResponse({"detail": "locked"}, status_code=401)
-    return await call_next(request)
+@app.on_event("startup")
+async def _start_sweeper():
+    if not DEMO:
+        return
 
+    async def loop():
+        while True:
+            try:
+                _sweep_idle()
+            except Exception:  # never let cleanup take the app down
+                pass
+            await asyncio.sleep(30)
 
-class UnlockBody(BaseModel):
-    password: str
-
-
-@app.post("/api/unlock")
-async def unlock(body: UnlockBody):
-    if not APP_PASSWORD:
-        return {"key": ""}
-    if not hmac.compare_digest(body.password.encode(), APP_PASSWORD.encode()):
-        await asyncio.sleep(1)  # slow down guessing
-        raise HTTPException(401, "That password isn't right.")
-    return {"key": _access_key()}
+    app.state.sweeper = asyncio.create_task(loop())
 
 COLORS = {"amber", "coral", "rose", "violet", "indigo", "sky", "teal", "moss"}
 MAX_UPLOAD = 40 * 1024 * 1024
@@ -57,17 +62,79 @@ def _public(user) -> dict:
     return {k: user[k] for k in ("id", "name", "color", "style", "created_at")}
 
 
-def current_user():
-    """Lumen runs on your own computer, so there is a single profile and no password."""
+def current_user(request: Request):
+    """On your own computer there is a single profile and no sign-in.
+    In demo mode each browser tab sends a random visitor id and gets its own workspace."""
+    if DEMO:
+        visitor = request.headers.get("x-lumen-visitor", "")
+        if not _VISITOR_ID.fullmatch(visitor):
+            raise HTTPException(400, "Lumen couldn't tell this tab apart. Reload the page.")
+        username = "v:" + visitor
+    else:
+        username = "local"
     with db() as conn:
-        user = conn.execute("SELECT * FROM users ORDER BY id LIMIT 1").fetchone()
+        if DEMO:
+            user = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+        else:
+            user = conn.execute("SELECT * FROM users ORDER BY id LIMIT 1").fetchone()
         if not user:
             conn.execute(
-                "INSERT INTO users(username, name, pw_hash, salt, color, created_at) VALUES('local', 'You', x'', x'', 'amber', ?)",
-                (now(),),
+                "INSERT INTO users(username, name, pw_hash, salt, color, created_at, last_seen) "
+                "VALUES(?, 'You', x'', x'', 'amber', ?, ?)",
+                (username, now(), now()),
             )
-            user = conn.execute("SELECT * FROM users ORDER BY id LIMIT 1").fetchone()
+            user = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+        elif DEMO:
+            conn.execute("UPDATE users SET last_seen = ? WHERE id = ?", (now(), user["id"]))
     return user
+
+
+@app.post("/api/ping")
+def ping(user=Depends(current_user)):
+    """Heartbeat from an open tab, so its workspace isn't erased while in use."""
+    return {"since": user["created_at"]}
+
+
+@app.post("/api/leave")
+async def leave(request: Request):
+    """Sent as the tab closes. Erase the workspace shortly unless the tab comes straight back (a reload)."""
+    if DEMO:
+        visitor = (await request.body()).decode("ascii", "ignore").strip()
+        if _VISITOR_ID.fullmatch(visitor):
+            with db() as conn:
+                conn.execute(
+                    "UPDATE users SET last_seen = ? WHERE username = ?",
+                    (now() - IDLE_SECONDS + LEAVE_GRACE, "v:" + visitor),
+                )
+    return {"ok": True}
+
+
+def _demo_room_for_source(user) -> None:
+    if not DEMO:
+        return
+    with db() as conn:
+        count = conn.execute("SELECT COUNT(*) FROM sources WHERE user_id = ?", (user["id"],)).fetchone()[0]
+    if count >= DEMO_MAX_SOURCES:
+        raise HTTPException(429, f"This demo holds up to {DEMO_MAX_SOURCES} sources at a time. Remove one to add another.")
+
+
+def _demo_safe_url(url: str) -> None:
+    """On a public server, don't let visitors make it fetch private or local addresses."""
+    if not DEMO:
+        return
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    host = urlparse(url if "://" in url else "https://" + url).hostname or ""
+    try:
+        addresses = {info[4][0] for info in socket.getaddrinfo(host, None)}
+    except OSError:
+        return  # let the normal fetch report that the site can't be reached
+    for address in addresses:
+        ip = ipaddress.ip_address(address.split("%")[0])
+        if not ip.is_global:
+            raise HTTPException(422, "That address isn't a public web page.")
 
 
 @app.get("/api/me")
@@ -81,7 +148,8 @@ def me(user=Depends(current_user)):
             " WHERE c.user_id = :u AND m.role = 'user') AS questions",
             {"u": user["id"]},
         ).fetchone()
-    return {**_public(user), "stats": dict(stats)}
+    return {**_public(user), "stats": dict(stats), "demo": DEMO,
+            "limits": {"questions_per_hour": QUESTIONS_PER_HOUR, "sources": DEMO_MAX_SOURCES} if DEMO else None}
 
 
 class ProfileUpdate(BaseModel):
@@ -136,9 +204,11 @@ def list_sources(user=Depends(current_user)):
 
 @app.post("/api/sources/file")
 def add_file(file: UploadFile = File(...), user=Depends(current_user)):
-    data = file.file.read(MAX_UPLOAD + 1)
-    if len(data) > MAX_UPLOAD:
-        raise HTTPException(413, "That file is larger than 40 MB. Try splitting it into smaller parts.")
+    _demo_room_for_source(user)
+    limit = DEMO_MAX_UPLOAD if DEMO else MAX_UPLOAD
+    data = file.file.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(413, f"That file is larger than {limit // 1024 // 1024} MB. Try splitting it into smaller parts.")
     try:
         return _store(user["id"], ingest.from_file(file.filename or "file.txt", data))
     except ingest.IngestError as exc:
@@ -151,6 +221,8 @@ class UrlBody(BaseModel):
 
 @app.post("/api/sources/url")
 def add_url(body: UrlBody, user=Depends(current_user)):
+    _demo_room_for_source(user)
+    _demo_safe_url(body.url.strip())
     try:
         return _store(user["id"], ingest.from_url(body.url))
     except ingest.IngestError as exc:
@@ -164,6 +236,7 @@ class TextBody(BaseModel):
 
 @app.post("/api/sources/text")
 def add_text(body: TextBody, user=Depends(current_user)):
+    _demo_room_for_source(user)
     try:
         return _store(user["id"], ingest.from_text(body.title, body.text))
     except ingest.IngestError as exc:
@@ -281,6 +354,15 @@ async def ask(chat_id: int, body: Ask, user=Depends(current_user)):
         raise HTTPException(400, "Type a question first.")
     with db() as conn:
         chat = _own_chat(conn, chat_id, user["id"])
+        if DEMO:
+            asked = conn.execute(
+                "SELECT COUNT(*) FROM messages m JOIN chats c ON c.id = m.chat_id "
+                "WHERE c.user_id = ? AND m.role = 'user' AND m.created_at > ?",
+                (user["id"], now() - 3600),
+            ).fetchone()[0]
+            if asked >= QUESTIONS_PER_HOUR:
+                raise HTTPException(429, f"This demo allows {QUESTIONS_PER_HOUR} questions an hour per visitor, "
+                                         "to share the free AI quota fairly. Please try again a little later.")
         history = [
             {"role": r["role"], "content": r["content"]}
             for r in conn.execute("SELECT role, content FROM messages WHERE chat_id = ? ORDER BY id", (chat_id,))
@@ -446,6 +528,9 @@ async def get_settings(user=Depends(current_user)):
             out["backup"]["models"] = rag.rank_models(await rag.list_models(backup))[:3]
         except rag.LLMError as exc:
             out["backup"]["error"] = str(exc)
+    if DEMO:  # visitors use the owner's keys; don't hint at them
+        out["key_hint"] = out["backup"]["key_hint"] = ""
+        out["locked"] = True
     return out
 
 
@@ -458,6 +543,8 @@ class SettingsBody(BaseModel):
 
 @app.put("/api/settings")
 async def put_settings(body: SettingsBody, user=Depends(current_user)):
+    if DEMO:
+        raise HTTPException(403, "This is a demo, so the AI settings are fixed.")
     if body.provider in PROVIDERS:
         if _provider_of(llm_config()["base_url"]) != body.provider:
             kv_set("llm_model", "")

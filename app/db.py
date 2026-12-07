@@ -113,6 +113,9 @@ def init_db() -> None:
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(messages)")}
         if "mode" not in columns:
             conn.execute("ALTER TABLE messages ADD COLUMN mode TEXT NOT NULL DEFAULT 'ai'")
+        # When a demo visitor's tab last checked in, so idle workspaces can be erased.
+        if "last_seen" not in {row["name"] for row in conn.execute("PRAGMA table_info(users)")}:
+            conn.execute("ALTER TABLE users ADD COLUMN last_seen REAL NOT NULL DEFAULT 0")
 
 
 def now() -> float:

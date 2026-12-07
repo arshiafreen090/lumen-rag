@@ -5,6 +5,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     LUMEN_MODEL_DIR=/app/models \
+    LUMEN_DEMO=1 \
     PORT=7860
 
 # Spaces run the container as user 1000.

@@ -31,34 +31,25 @@
     upload: 'M12 16V4M7 9l5-5 5 5M5 20h14',
     link: 'M10 14a4 4 0 005.700 0l3-3a4 4 0 00-5.700-5.700l-1 1M14 10a4 4 0 00-5.700 0l-3 3a4 4 0 005.700 5.700l1-1',
     chat: 'M5 5h14a1 1 0 011 1v9a1 1 0 01-1 1h-7l-5 4v-4H5a1 1 0 01-1-1V6a1 1 0 011-1z',
+    lock: 'M7 11V8a5 5 0 0110 0v3M6 11h12v9H6z',
   };
 
   const state = { user: null, chats: [], chatId: null, messages: [], sources: [], busy: false, abort: null, settings: null };
 
   // ── API ────────────────────────────────────────────────────────────────
-  // On a shared host Lumen can be locked with a password; the key it gives back rides on every request.
-  function accessHeaders() {
-    let key = ''; try { key = localStorage.getItem('lumen-key') || ''; } catch {}
-    return key ? { 'X-Lumen-Key': key } : {};
-  }
-  function locked() {
-    try { localStorage.removeItem('lumen-key'); } catch {}
-    const d = $('#unlock-modal');
-    if (!d.open) { $('#unlock-error').hidden = true; d.showModal(); $('#unlock-password').focus(); }
-    return new Error('Enter the access password to continue.');
-  }
-  $('#unlock-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const btn = $('#unlock-btn'), err = $('#unlock-error'); btn.disabled = true; err.hidden = true;
+  // Each tab has a random visitor id. On the public demo it keys a private workspace that lives
+  // as long as the tab does (it survives a reload, but a new tab starts fresh).
+  const visitor = (() => {
     try {
-      const { key } = await api('/api/unlock', { method: 'POST', body: { password: $('#unlock-password').value } });
-      try { localStorage.setItem('lumen-key', key); } catch {}
-      $('#unlock-password').value = ''; $('#unlock-modal').close();
-      await enterApp();
-    } catch (ex) { err.textContent = ex.message; err.hidden = false; }
-    finally { btn.disabled = false; }
-  });
-  $('#unlock-modal').addEventListener('cancel', (e) => e.preventDefault());
+      let id = sessionStorage.getItem('lumen-visitor');
+      if (!/^[0-9a-f]{32}$/.test(id || '')) {
+        id = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+        sessionStorage.setItem('lumen-visitor', id);
+      }
+      return id;
+    } catch { return [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join(''); }
+  })();
+  function accessHeaders() { return { 'X-Lumen-Visitor': visitor }; }
 
   async function api(path, opts = {}) {
     const init = { method: opts.method || 'GET', headers: accessHeaders(), credentials: 'same-origin' };
@@ -68,7 +59,6 @@
     try { res = await fetch(path, init); }
     catch { throw new Error("Lumen's server isn't responding. Is it still running?"); }
     const data = await res.json().catch(() => ({}));
-    if (res.status === 401 && data.detail === 'locked') throw locked();
     if (!res.ok) {
       const d = data.detail;
       throw new Error(typeof d === 'string' ? d : Array.isArray(d) ? 'Please check the form and try again.' : `Request failed (${res.status}).`);
@@ -124,6 +114,7 @@
     const shell = $('#app');
     try {
       state.user = await api('/api/me');
+      if (state.user.demo) startDemo();
       paintUser();
       state.chatId = null; state.messages = [];
       await Promise.all([loadChats(), loadSources()]);
@@ -137,6 +128,23 @@
         if (matchMedia('(pointer: fine)').matches) $('#question').focus({ preventScroll: true });
       }));
     }
+  }
+  // Public demo: settings are the owner's, and the tab keeps its private workspace alive while open.
+  let demoStarted = false;
+  function startDemo() {
+    $('#open-settings').hidden = true;
+    const storage = $('#cap-storage'); if (storage) storage.textContent = 'Private to this tab';
+    if (demoStarted) return;
+    demoStarted = true;
+    setInterval(async () => {
+      try {
+        const { since } = await api('/api/ping', { method: 'POST' });
+        // The workspace was erased (e.g. the computer slept for a long time): start over cleanly.
+        if (since !== state.user.created_at && !state.busy) { toast('This visit timed out, so Lumen started a fresh, empty workspace.'); await enterApp(); }
+      } catch {}
+    }, 45000);
+    // When the tab closes, ask for the workspace to be erased (a reload checks straight back in and keeps it).
+    addEventListener('pagehide', () => { try { navigator.sendBeacon('/api/leave', new Blob([visitor], { type: 'text/plain' })); } catch {} });
   }
   function paintUser() {
     const u = state.user;
@@ -268,6 +276,9 @@
       el('p', {}, ready
         ? `You have ${ready} ${ready === 1 ? 'source' : 'sources'} ready. Ask a question and Lumen will answer from them, showing exactly where each fact came from.`
         : 'Add a document or a web page, then ask questions in your own words. Lumen answers from your sources and shows where each fact came from.'));
+    if (state.user?.demo) {
+      w.append(el('p', { class: 'demo-note', html: `${icon(ICONS.lock)}<span>Private to you, and erased when you close this tab.</span>` }));
+    }
     if (!ready) {
       w.append(el('div', { class: 'steps' },
         el('button', { class: 'step', type: 'button', onclick: () => { openSources(); $('#file-input').click(); }, html: `${icon(ICONS.upload)}<strong>Upload a file</strong><span>PDF, Word, text, Markdown or CSV</span>` }),
@@ -401,7 +412,7 @@
         method: 'POST', headers: { 'Content-Type': 'application/json', ...accessHeaders() }, credentials: 'same-origin',
         body: JSON.stringify({ question }), signal: state.abort.signal,
       });
-      if (!res.ok || !res.body) { const d = await res.json().catch(() => ({})); if (d.detail === 'locked') throw locked(); throw new Error(d.detail || `Request failed (${res.status}).`); }
+      if (!res.ok || !res.body) { const d = await res.json().catch(() => ({})); throw new Error(d.detail || `Request failed (${res.status}).`); }
       const reader = res.body.getReader(), decoder = new TextDecoder();
       let buffer = '', errored = false;
       for (;;) {
@@ -587,6 +598,7 @@
   $$('#provider-seg button').forEach((b) => b.addEventListener('click', () => { provider = b.dataset.provider; pick($('#provider-seg'), 'provider', provider); paintProvider(); }));
   async function openSettings() {
     $('#profile-modal').close(); closeDrawers();
+    if (state.user?.demo) { toast(`This demo answers with ${state.settings?.active_model || 'a free AI model'}, with a backup model if it's busy.`); return; }
     try { paintSettings(await api('/api/settings')); $('#settings-key').value = ''; $('#settings-backup-key').value = ''; $('#settings-modal').showModal(); }
     catch (ex) { toast(ex.message); }
   }
@@ -606,7 +618,7 @@
   });
 
   // Close dialogs when the backdrop is clicked.
-  $$('dialog:not(#unlock-modal)').forEach((d) => d.addEventListener('click', (e) => { if (e.target === d) d.close(); }));
+  $$('dialog').forEach((d) => d.addEventListener('click', (e) => { if (e.target === d) d.close(); }));
 
   // ── Go ─────────────────────────────────────────────────────────────────
   enterApp().catch((ex) => toast(ex.message));
